@@ -185,6 +185,11 @@ fn rule_catalog_metadata(code: &str) -> (&'static str, &'static str, &'static st
             "Conversation history was destructively truncated, evicted, or overwritten at the head",
             "error",
         ),
+        "PS013" => (
+            "VolatileCacheKey",
+            "Cache routing key or salt rotates across consecutive requests",
+            "error",
+        ),
         _ => (
             "PrefixCacheRule",
             "Prompt KV-cache stability rule violation",
