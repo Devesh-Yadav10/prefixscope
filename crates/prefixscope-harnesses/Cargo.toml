@@ -1,0 +1,22 @@
+[package]
+name = "prefixscope-harnesses"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Trace log adapters for prefixscope JSONL, Claude Code, Codex CLI, and OpenCode"
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace = true
+http.workspace = true
+prefixscope-core.workspace = true
+prefixscope-providers.workspace = true
+prefixscope-rules.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

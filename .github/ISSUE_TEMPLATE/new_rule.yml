@@ -1,0 +1,39 @@
+name: New Cache Rule Request
+description: Propose or claim a new CacheRule (PS009+) detecting a real-world prompt cache bust
+title: "[rule]: PS0XX — <short-rule-name>"
+labels: ["enhancement", "rule", "good first issue"]
+body:
+  - type: input
+    id: rule_name
+    attributes:
+      label: Proposed Rule Name
+      placeholder: "Example: unstable-mcp-resource-uri-order"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Suggested Severity
+      options:
+        - error
+        - warning
+        - info
+    validations:
+      required: true
+
+  - type: textarea
+    id: root_cause
+    attributes:
+      label: Root Cause Pattern & False-Positive Boundaries
+      description: Explain what causes the KV-cache bust and how to avoid false positives on healthy sessions.
+    validations:
+      required: true
+
+  - type: textarea
+    id: remediation
+    attributes:
+      label: Actionable Remediation Advice
+      description: What exact one-paragraph fix should prefixscope print when this rule fires?
+    validations:
+      required: true

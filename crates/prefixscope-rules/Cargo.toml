@@ -1,0 +1,20 @@
+[package]
+name = "prefixscope-rules"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Root-cause detection rules PS001..PS008 for LLM KV-cache busting"
+
+[lints]
+workspace = true
+
+[dependencies]
+prefixscope-core.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true
+prefixscope-providers.workspace = true

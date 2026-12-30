@@ -1,0 +1,36 @@
+name: New Provider Request
+description: Propose or claim a new LLM ProviderSpec implementation (1 Rust file + fixture)
+title: "[provider]: Add ProviderSpec for <provider-name>"
+labels: ["enhancement", "provider", "good first issue"]
+body:
+  - type: input
+    id: provider_name
+    attributes:
+      label: Provider / Inference Engine Name
+      placeholder: "Example: AWS Bedrock Converse, Azure OpenAI, DeepSeek, Fireworks, Ollama"
+    validations:
+      required: true
+
+  - type: textarea
+    id: kv_semantics
+    attributes:
+      label: KV-Cache Block & Breakpoint Semantics
+      description: Document prefix segment order, minimum cacheable token threshold, block alignment step, explicit breakpoints, and TTL.
+      placeholder: |
+        - Wire path / headers:
+        - Prefix segment order: tools -> system -> messages
+        - Min cacheable tokens & block step:
+        - Explicit breakpoints or automatic:
+        - Usage response fields (cache read / write):
+        - Official docs link:
+    validations:
+      required: true
+
+  - type: textarea
+    id: sample_payload
+    attributes:
+      label: Sample Redacted Request & Response Payload
+      description: Paste a minimal sanitized JSON request and response usage payload.
+      render: json
+    validations:
+      required: false

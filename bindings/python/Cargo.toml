@@ -1,0 +1,27 @@
+[package]
+name = "prefixscope-py"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/FaqihMSY/prefixscope"
+description = "PyO3 native Python extension for prefixscope"
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[features]
+default = []
+extension-module = ["pyo3/extension-module"]
+ring-tls = ["prefixscope-proxy/ring-tls"]
+
+[dependencies]
+prefixscope-core = { path = "../../crates/prefixscope-core" }
+prefixscope-harnesses = { path = "../../crates/prefixscope-harnesses" }
+prefixscope-proxy = { path = "../../crates/prefixscope-proxy" }
+prefixscope-report = { path = "../../crates/prefixscope-report" }
+prefixscope-rules = { path = "../../crates/prefixscope-rules" }
+pyo3 = { version = "0.24", features = ["abi3-py310"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }

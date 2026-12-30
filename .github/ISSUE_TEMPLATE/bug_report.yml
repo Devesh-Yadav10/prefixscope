@@ -1,0 +1,47 @@
+name: Bug Report
+description: Report a bug, false positive, or false negative in prefixscope
+title: "[bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug or incorrect KV-cache detection you observed.
+      placeholder: "Example: PS001 fired on a static copyright year inside $.system..."
+    validations:
+      required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - CLI (`prefixscope proxy / audit / gate / report`)
+        - Core Diff Engine (`prefixscope-core`)
+        - Provider Spec (`prefixscope-providers`)
+        - Rule Engine (`prefixscope-rules`)
+        - Trace Adapter (`prefixscope-harnesses`)
+        - Streaming Proxy (`prefixscope-proxy`)
+        - Reporters (`prefixscope-report`)
+        - Python Bindings / pytest Plugin (`bindings/python`)
+        - GitHub Action (`action/`)
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal Redacted Reproduction
+      description: Paste a minimal redacted JSONL trace or command to reproduce (NEVER include real API keys or customer secrets).
+      render: shell
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version & Environment
+      placeholder: "prefixscope 0.1.0, Linux x86_64 / Windows / macOS, Python 3.12"
+    validations:
+      required: true

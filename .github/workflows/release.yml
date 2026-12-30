@@ -1,0 +1,188 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-binaries:
+    name: CLI binary (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive: tar.gz
+            bin: prefixscope
+            extra_cargo_args: ""
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            archive: tar.gz
+            bin: prefixscope
+            extra_cargo_args: ""
+          - os: macos-14
+            target: aarch64-apple-darwin
+            archive: tar.gz
+            bin: prefixscope
+            extra_cargo_args: ""
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            archive: tar.gz
+            bin: prefixscope
+            extra_cargo_args: ""
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: zip
+            bin: prefixscope.exe
+            extra_cargo_args: ""
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release CLI
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          EXTRA_CARGO_ARGS: ${{ matrix.extra_cargo_args }}
+        run: |
+          set -euo pipefail
+          if [ -n "$EXTRA_CARGO_ARGS" ]; then
+            read -r -a EXTRA_ARGS <<< "$EXTRA_CARGO_ARGS"
+            cargo build --release --locked --target "$TARGET" -p prefixscope-cli "${EXTRA_ARGS[@]}"
+          else
+            cargo build --release --locked --target "$TARGET" -p prefixscope-cli
+          fi
+
+      - name: Package release archive
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCHIVE: ${{ matrix.archive }}
+          BIN_NAME: ${{ matrix.bin }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          if [ "$ARCHIVE" = "tar.gz" ]; then
+            tar -C "target/${TARGET}/release" -czf "dist/prefixscope-${TARGET}.tar.gz" "$BIN_NAME"
+          else
+            (
+              cd "target/${TARGET}/release"
+              7z a "../../../dist/prefixscope-${TARGET}.zip" "$BIN_NAME"
+            )
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.target }}
+          path: dist/*
+
+  build-wheels-linux:
+    name: PyO3 wheel Linux (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64
+          - os: ubuntu-24.04-arm
+            target: aarch64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          args: --release --out dist -m bindings/python/Cargo.toml
+          manylinux: auto
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-linux-${{ matrix.target }}
+          path: dist/*.whl
+
+  build-wheels-macos:
+    name: PyO3 wheel macOS (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          args: --release --out dist -m bindings/python/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-macos-${{ matrix.target }}
+          path: dist/*.whl
+
+  build-wheels-windows:
+    name: PyO3 wheel Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: x64
+          args: --release --out dist -m bindings/python/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-windows-x64
+          path: dist/*.whl
+
+  # Note: Python source distribution (sdist) is intentionally omitted for now
+  # because bindings/python is excluded from the root Cargo workspace while
+  # depending on local path crates (`../../crates/prefixscope-*`), causing
+  # `maturin sdist` to emit a root Cargo.toml referencing omitted workspace
+  # members (`crates/prefixscope-cli`). Prebuilt abi3 wheels are published for
+  # Linux (x86_64/aarch64), macOS (arm64/x86_64), and Windows (x64); sdist will
+  # be enabled once the workspace crates are published to crates.io.
+
+  publish-release:
+    name: Create GitHub Release with SHA256SUMS
+    permissions:
+      contents: write
+    needs:
+      - build-binaries
+      - build-wheels-linux
+      - build-wheels-macos
+      - build-wheels-windows
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          rm -f SHA256SUMS.txt
+          sha256sum -- * > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt ./SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*

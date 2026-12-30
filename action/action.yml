@@ -1,0 +1,332 @@
+name: "PrefixScope KV-Cache Regression Gate"
+description: "Audit LLM agent traces and fail CI when KV-cache hit rate drops or cache-busting rules (PS001..PS008) fire."
+author: "PrefixScope Contributors"
+
+branding:
+  icon: "activity"
+  color: "orange"
+
+inputs:
+  paths:
+    description: "Space- or newline-separated trace files or directories (.jsonl / .json) to audit."
+    required: true
+  min-hit-rate:
+    description: "Minimum required repeat-turn KV-cache hit rate in 0.0..1.0."
+    required: false
+    default: "0.80"
+  fail-on:
+    description: "Comma-separated rule codes that fail the gate if triggered (e.g. PS001,PS002,PS004)."
+    required: false
+    default: ""
+  max-wasted-usd:
+    description: "Optional maximum allowed wasted USD across audited turns."
+    required: false
+    default: ""
+  kv-block-size:
+    description: "KV-cache page block size in tokens for vLLM/SGLang simulation."
+    required: false
+    default: "16"
+  provider:
+    description: "Provider override (auto, anthropic, openai, gemini, vllm, sglang)."
+    required: false
+    default: "auto"
+  upload-sarif:
+    description: "Generate SARIF 2.1.0 output and upload to GitHub Code Scanning."
+    required: false
+    default: "false"
+  comment-pr:
+    description: "Post or update a pull request comment with the Markdown KV-cache scorecard."
+    required: false
+    default: "false"
+  version:
+    description: "Release version tag to download (e.g. v0.1.0), 'latest', or 'source' to build locally."
+    required: false
+    default: "latest"
+
+outputs:
+  passed:
+    description: "'true' if the KV-cache gate passed, 'false' otherwise."
+    value: ${{ steps.run-gate.outputs.passed }}
+  hit-rate:
+    description: "Effective repeat-turn KV-cache hit rate (0.0..1.0)."
+    value: ${{ steps.run-gate.outputs.hit_rate }}
+  wasted-usd:
+    description: "Estimated wasted USD across audited turns."
+    value: ${{ steps.run-gate.outputs.wasted_usd }}
+  sarif-file:
+    description: "Path to generated SARIF report (when upload-sarif is true)."
+    value: ${{ steps.run-gate.outputs.sarif_file }}
+  markdown-file:
+    description: "Path to generated Markdown scorecard."
+    value: ${{ steps.run-gate.outputs.markdown_file }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Resolve prefixscope binary
+      id: resolve-bin
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+
+        if [[ ! "$INPUT_VERSION" =~ ^(latest|source|v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?)$ ]]; then
+          echo "::error::Invalid version input '${INPUT_VERSION}'. Expected 'latest', 'source', or a semver tag like 'v0.1.0'."
+          exit 1
+        fi
+
+        if command -v prefixscope >/dev/null 2>&1; then
+          echo "bin=$(command -v prefixscope)" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        if [ -x "./target/release/prefixscope" ]; then
+          echo "bin=$(pwd)/target/release/prefixscope" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if [ -x "./target/release/prefixscope.exe" ]; then
+          echo "bin=$(pwd)/target/release/prefixscope.exe" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        if [ "$INPUT_VERSION" = "source" ]; then
+          cargo build --release -p prefixscope-cli
+          if [ -x "./target/release/prefixscope.exe" ]; then
+            echo "bin=$(pwd)/target/release/prefixscope.exe" >> "$GITHUB_OUTPUT"
+          else
+            echo "bin=$(pwd)/target/release/prefixscope" >> "$GITHUB_OUTPUT"
+          fi
+          exit 0
+        fi
+
+        OS="$(uname -s)"
+        ARCH="$(uname -m)"
+        case "$OS-$ARCH" in
+          Linux-x86_64)   TARGET="x86_64-unknown-linux-gnu"; EXT="tar.gz" ;;
+          Linux-aarch64)  TARGET="aarch64-unknown-linux-gnu"; EXT="tar.gz" ;;
+          Darwin-arm64)   TARGET="aarch64-apple-darwin"; EXT="tar.gz" ;;
+          Darwin-x86_64)  TARGET="x86_64-apple-darwin"; EXT="tar.gz" ;;
+          MINGW*-x86_64|MSYS*-x86_64|CYGWIN*-x86_64) TARGET="x86_64-pc-windows-msvc"; EXT="zip" ;;
+          *)
+            echo "::error::Unsupported platform $OS-$ARCH; set version: source to compile with cargo."
+            exit 1
+            ;;
+        esac
+
+        if [ "$INPUT_VERSION" = "latest" ]; then
+          BASE_URL="https://github.com/FaqihMSY/prefixscope/releases/latest/download"
+        else
+          BASE_URL="https://github.com/FaqihMSY/prefixscope/releases/download/${INPUT_VERSION}"
+        fi
+
+        INSTALL_DIR="${RUNNER_TEMP}/prefixscope-bin"
+        mkdir -p "$INSTALL_DIR"
+        ARCHIVE="prefixscope-${TARGET}.${EXT}"
+        curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${INSTALL_DIR}/${ARCHIVE}"
+        curl -fsSL "${BASE_URL}/SHA256SUMS.txt" -o "${INSTALL_DIR}/SHA256SUMS.txt"
+
+        EXPECTED_SHA="$(awk -v f="$ARCHIVE" '{ gsub(/^\*/, "", $2); if ($2 == f) { print tolower($1); exit } }' "${INSTALL_DIR}/SHA256SUMS.txt")"
+        if [ -z "$EXPECTED_SHA" ]; then
+          echo "::error::SHA256SUMS.txt does not contain a checksum entry for ${ARCHIVE}"
+          exit 1
+        fi
+
+        if command -v sha256sum >/dev/null 2>&1; then
+          ACTUAL_SHA="$(sha256sum "${INSTALL_DIR}/${ARCHIVE}" | awk '{ print tolower($1) }')"
+        elif command -v shasum >/dev/null 2>&1; then
+          ACTUAL_SHA="$(shasum -a 256 "${INSTALL_DIR}/${ARCHIVE}" | awk '{ print tolower($1) }')"
+        else
+          echo "::error::Neither sha256sum nor shasum is available to verify ${ARCHIVE}"
+          exit 1
+        fi
+
+        if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+          echo "::error::SHA-256 checksum mismatch for ${ARCHIVE} (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})"
+          exit 1
+        fi
+
+        if [ "$EXT" = "tar.gz" ]; then
+          tar -xzf "${INSTALL_DIR}/${ARCHIVE}" -C "$INSTALL_DIR"
+          if [ ! -f "${INSTALL_DIR}/prefixscope" ]; then
+            echo "::error::Extracted archive ${ARCHIVE} did not contain prefixscope at archive root"
+            exit 1
+          fi
+          chmod +x "${INSTALL_DIR}/prefixscope"
+          echo "bin=${INSTALL_DIR}/prefixscope" >> "$GITHUB_OUTPUT"
+        else
+          unzip -q -o "${INSTALL_DIR}/${ARCHIVE}" -d "$INSTALL_DIR"
+          if [ ! -f "${INSTALL_DIR}/prefixscope.exe" ]; then
+            echo "::error::Extracted archive ${ARCHIVE} did not contain prefixscope.exe at archive root"
+            exit 1
+          fi
+          echo "bin=${INSTALL_DIR}/prefixscope.exe" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Run prefixscope gate
+      id: run-gate
+      shell: bash
+      env:
+        PREFIXSCOPE_BIN: ${{ steps.resolve-bin.outputs.bin }}
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_MIN_HIT_RATE: ${{ inputs.min-hit-rate }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_MAX_WASTED_USD: ${{ inputs.max-wasted-usd }}
+        INPUT_KV_BLOCK_SIZE: ${{ inputs.kv-block-size }}
+        INPUT_PROVIDER: ${{ inputs.provider }}
+        INPUT_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
+        INPUT_COMMENT_PR: ${{ inputs.comment-pr }}
+      run: |
+        set -euo pipefail
+
+        # Parse space- and/or newline-separated paths safely into an array without eval.
+        PATH_ARGS=()
+        while IFS= read -r line || [ -n "$line" ]; do
+          line="${line%$'\r'}"
+          if [ -z "${line//[[:space:]]/}" ]; then
+            continue
+          fi
+          read -r -a line_tokens <<< "$line"
+          for tok in "${line_tokens[@]}"; do
+            if [ -n "$tok" ]; then
+              PATH_ARGS+=("$tok")
+            fi
+          done
+        done <<< "$INPUT_PATHS"
+
+        if [ "${#PATH_ARGS[@]}" -eq 0 ]; then
+          echo "::error::paths input must contain at least one trace file or directory"
+          exit 1
+        fi
+
+        OPT_ARGS=(
+          --min-hit-rate "$INPUT_MIN_HIT_RATE"
+          --kv-block-size "$INPUT_KV_BLOCK_SIZE"
+          --provider "$INPUT_PROVIDER"
+        )
+        if [ -n "$INPUT_FAIL_ON" ]; then
+          OPT_ARGS+=(--fail-on "$INPUT_FAIL_ON")
+        fi
+        if [ -n "$INPUT_MAX_WASTED_USD" ]; then
+          OPT_ARGS+=(--max-wasted-usd "$INPUT_MAX_WASTED_USD")
+        fi
+
+        OUT_DIR="${RUNNER_TEMP}/prefixscope-out"
+        mkdir -p "$OUT_DIR"
+        JSON_FILE="${OUT_DIR}/gate.json"
+        MD_FILE="${OUT_DIR}/gate.md"
+        SARIF_FILE="${OUT_DIR}/prefixscope.sarif"
+        rm -f "$JSON_FILE" "$MD_FILE" "$SARIF_FILE"
+
+        set +e
+        "$PREFIXSCOPE_BIN" gate "${OPT_ARGS[@]}" --format terminal -- "${PATH_ARGS[@]}"
+        GATE_EXIT=$?
+        if [ "$GATE_EXIT" -eq 0 ] || [ "$GATE_EXIT" -eq 1 ]; then
+          "$PREFIXSCOPE_BIN" gate "${OPT_ARGS[@]}" --format json -- "${PATH_ARGS[@]}" > "$JSON_FILE"
+          "$PREFIXSCOPE_BIN" gate "${OPT_ARGS[@]}" --format markdown -- "${PATH_ARGS[@]}" > "$MD_FILE"
+          if [ "$INPUT_UPLOAD_SARIF" = "true" ]; then
+            "$PREFIXSCOPE_BIN" gate "${OPT_ARGS[@]}" --format sarif -- "${PATH_ARGS[@]}" > "$SARIF_FILE"
+          fi
+        fi
+        set -e
+
+        if [ "$GATE_EXIT" -eq 0 ]; then
+          echo "passed=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "passed=false" >> "$GITHUB_OUTPUT"
+        fi
+        echo "exit_code=${GATE_EXIT}" >> "$GITHUB_OUTPUT"
+
+        if [ "$GATE_EXIT" -eq 0 ] || [ "$GATE_EXIT" -eq 1 ]; then
+          if [ -s "$MD_FILE" ]; then
+            echo "markdown_file=${MD_FILE}" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$INPUT_UPLOAD_SARIF" = "true" ] && [ -s "$SARIF_FILE" ]; then
+            echo "sarif_file=${SARIF_FILE}" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ -s "$JSON_FILE" ]; then
+            if command -v jq >/dev/null 2>&1; then
+              RAW_HIT_RATE="$(jq -r '(.overall_actual_hit_rate // .overall_expected_hit_rate // 0)' "$JSON_FILE")"
+              RAW_WASTED_USD="$(jq -r '(.total_wasted_usd // 0)' "$JSON_FILE")"
+              awk -v hr="$RAW_HIT_RATE" -v wu="$RAW_WASTED_USD" 'BEGIN { printf "hit_rate=%.4f\nwasted_usd=%.6f\n", hr + 0, wu + 0 }' >> "$GITHUB_OUTPUT"
+            else
+              PY_CMD=""
+              for candidate in python3 python; do
+                if command -v "$candidate" >/dev/null 2>&1 && "$candidate" --version >/dev/null 2>&1; then
+                  PY_CMD="$candidate"
+                  break
+                fi
+              done
+              if [ -n "$PY_CMD" ]; then
+                "$PY_CMD" - "$JSON_FILE" >> "$GITHUB_OUTPUT" <<'PY'
+        import json, sys
+        with open(sys.argv[1], "r", encoding="utf-8") as f:
+            data = json.load(f)
+        actual = data.get("overall_actual_hit_rate")
+        expected = data.get("overall_expected_hit_rate", 0.0)
+        hit_rate = actual if actual is not None else expected
+        wasted = data.get("total_wasted_usd", 0.0)
+        print(f"hit_rate={hit_rate:.4f}")
+        print(f"wasted_usd={wasted:.6f}")
+        PY
+              fi
+            fi
+          fi
+
+          if [ -s "$MD_FILE" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            cat "$MD_FILE" >> "$GITHUB_STEP_SUMMARY"
+          fi
+        fi
+
+    - name: Upload SARIF to GitHub Code Scanning
+      if: ${{ always() && inputs.upload-sarif == 'true' && steps.run-gate.outputs.sarif_file != '' }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ steps.run-gate.outputs.sarif_file }}
+        category: prefixscope-kv-cache
+
+    - name: Comment PR with KV-Cache Scorecard
+      if: ${{ always() && inputs.comment-pr == 'true' && github.event_name == 'pull_request' && steps.run-gate.outputs.markdown_file != '' }}
+      uses: actions/github-script@v7
+      env:
+        MARKDOWN_FILE: ${{ steps.run-gate.outputs.markdown_file }}
+      with:
+        script: |
+          const fs = require('fs');
+          const marker = '<!-- prefixscope-gate-comment -->';
+          const body = `${marker}\n${fs.readFileSync(process.env.MARKDOWN_FILE, 'utf8')}`;
+          const { owner, repo } = context.repo;
+          const issue_number = context.issue.number;
+          const comments = await github.rest.issues.listComments({
+            owner,
+            repo,
+            issue_number,
+            per_page: 100,
+          });
+          const existing = comments.data.find(c => c.body && c.body.includes(marker));
+          if (existing) {
+            await github.rest.issues.updateComment({
+              owner,
+              repo,
+              comment_id: existing.id,
+              body,
+            });
+          } else {
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number,
+              body,
+            });
+          }
+
+    - name: Enforce gate exit status
+      shell: bash
+      env:
+        GATE_EXIT: ${{ steps.run-gate.outputs.exit_code }}
+      run: |
+        if [ "${GATE_EXIT:-1}" -ne 0 ]; then
+          echo "::error::prefixscope gate failed with exit code ${GATE_EXIT:-1}"
+          exit "${GATE_EXIT:-1}"
+        fi

@@ -1,0 +1,17 @@
+[package]
+name = "prefixscope-providers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Provider-specific KV-cache prefix extraction, block alignment, and usage parsing"
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace = true
+http.workspace = true
+prefixscope-core.workspace = true
+serde_json.workspace = true

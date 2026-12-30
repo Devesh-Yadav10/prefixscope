@@ -1,0 +1,34 @@
+[package]
+name = "prefixscope-proxy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Transparent streaming HTTP/SSE proxy with secret redaction and tool canonicalization"
+
+[lints]
+workspace = true
+
+[features]
+default = ["rustcrypto-tls"]
+rustcrypto-tls = ["dep:rustls-rustcrypto", "reqwest/rustls-tls-webpki-roots-no-provider"]
+ring-tls = ["reqwest/rustls-tls"]
+
+[dependencies]
+axum.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+http.workspace = true
+prefixscope-core.workspace = true
+prefixscope-harnesses.workspace = true
+prefixscope-providers.workspace = true
+prefixscope-rules.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+rustls-rustcrypto = { workspace = true, optional = true }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true

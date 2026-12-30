@@ -1,0 +1,29 @@
+name: New Trace Adapter Request
+description: Propose or claim a new offline TraceAdapter for an agent harness or observability format
+title: "[adapter]: Add TraceAdapter for <harness-or-format>"
+labels: ["enhancement", "adapter", "good first issue"]
+body:
+  - type: input
+    id: harness_name
+    attributes:
+      label: Agent Harness / Trace Format Name
+      placeholder: "Example: LangGraph checkpoint JSONL, PydanticAI Logfire export, OpenTelemetry GenAI spans"
+    validations:
+      required: true
+
+  - type: textarea
+    id: log_format
+    attributes:
+      label: Sample Sanitized Log Lines
+      description: Provide 2–3 sanitized sample lines showing session ID, turns, messages/tools, and usage fields (no real secrets or PII).
+      render: json
+    validations:
+      required: true
+
+  - type: textarea
+    id: mapping_notes
+    attributes:
+      label: Field Mapping & Edge Cases
+      description: Note whether system prompts/tools are omitted (`partial_prefix = true`), sidechain/subagent records exist, or timestamps use epoch ms vs ISO-8601.
+    validations:
+      required: false

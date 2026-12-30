@@ -1,0 +1,20 @@
+[package]
+name = "prefixscope-report"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Terminal scorecard, JSON, SARIF, Markdown PR comment, and standalone HTML flamegraph renderers"
+
+[lints]
+workspace = true
+
+[dependencies]
+prefixscope-core.workspace = true
+prefixscope-rules.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true
