@@ -2,6 +2,8 @@
 
 **Wireshark, flamegraph, and CI regression gate for LLM prompt KV-cache in multi-turn AI agents.**
 
+[![CI](https://github.com/FaqihMSY/prefixscope/actions/workflows/ci.yml/badge.svg)](https://github.com/FaqihMSY/prefixscope/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/FaqihMSY/prefixscope)](https://github.com/FaqihMSY/prefixscope/releases)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 [![Rust: 1.85+ (Edition 2024)](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](Cargo.toml)
 [![Python: 3.10+ (PyO3)](https://img.shields.io/badge/python-3.10%2B-3776ab.svg)](bindings/python/pyproject.toml)
@@ -208,6 +210,21 @@ Each pluggable component is an isolated Rust trait in its own crate so external 
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+### Install Prebuilt Binary or Python Wheel (`v0.1.0`)
+
+Prebuilt binaries (`linux x86_64/aarch64`, `macos arm64/x86_64`, `windows x64`), native `PyO3` `abi3-py310` wheels, and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/FaqihMSY/prefixscope/releases/latest):
+
+```bash
+# Linux x86_64 CLI (verify checksum before extracting)
+curl -fsSLO https://github.com/FaqihMSY/prefixscope/releases/download/v0.1.0/prefixscope-x86_64-unknown-linux-gnu.tar.gz
+curl -fsSLO https://github.com/FaqihMSY/prefixscope/releases/download/v0.1.0/SHA256SUMS.txt
+sha256sum --ignore-missing -c SHA256SUMS.txt
+tar -xzf prefixscope-x86_64-unknown-linux-gnu.tar.gz
+
+# Python PyO3 wheel (Python 3.10+, replace wheel suffix for arm64/macOS/Windows)
+pip install https://github.com/FaqihMSY/prefixscope/releases/download/v0.1.0/prefixscope-0.1.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+```
+
 ### Building from Source
 
 ```bash
@@ -230,7 +247,7 @@ We built `prefixscope` specifically so adding a new rule, provider, or trace ada
 
 - Read [`CONTRIBUTING.md`](CONTRIBUTING.md)
 - Follow the copy-paste walkthrough in [`docs/add-a-rule-in-15-min.md`](docs/add-a-rule-in-15-min.md)
-- Pick a starter ticket from [`docs/GOOD_FIRST_ISSUES.md`](docs/GOOD_FIRST_ISSUES.md) (15 scoped issues across providers, adapters, and rules)
+- Pick a starter ticket from [`good first issue`](https://github.com/FaqihMSY/prefixscope/issues?q=is%3Aopen+label%3A%22good+first+issue%22) or [`docs/GOOD_FIRST_ISSUES.md`](docs/GOOD_FIRST_ISSUES.md) (15 scoped issues across providers, adapters, and rules)
 
 ## License
 
