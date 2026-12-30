@@ -1239,3 +1239,58 @@ fn regression_l4_ps008_detects_compaction_preserving_message_zero() {
     );
     assert!(!has_code(&findings, "PS005"));
 }
+
+#[test]
+fn ps010_detects_stable_unannotated_anthropic_prefix() {
+    let req = json!({"model":"claude-sonnet-4-5","system":large_stable_system(),"messages":[{"role":"user","content":"hi"}]});
+    let mut next = req.clone();
+    next["messages"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"role":"user","content":"again"}));
+    let f = eval_pair(&AnthropicProvider, &req, &next, 10);
+    let finding = f.iter().find(|f| f.rule_code == "PS010").expect("PS010");
+    assert!(finding.estimated_wasted_tokens >= 1024);
+    assert_finding_complete(finding);
+}
+
+#[test]
+fn ps010_skips_small_single_explicit_other_provider_and_partial() {
+    let small = json!({"model":"claude-sonnet-4-5","system":"short","messages":[{"role":"user","content":"hi"}]});
+    assert!(!has_code(
+        &eval_pair(&AnthropicProvider, &small, &small, 1),
+        "PS010"
+    ));
+    let req = json!({"model":"claude-sonnet-4-5","system":large_stable_system(),"messages":[{"role":"user","content":"hi"}]});
+    assert!(!has_code(
+        &eval_single_turn(&AnthropicProvider, &req),
+        "PS010"
+    ));
+    for provider in [
+        &OpenAiProvider as &dyn ProviderSpec,
+        &VllmProvider::default(),
+        &prefixscope_providers::GeminiProvider,
+    ] {
+        assert!(!has_code(&eval_pair(provider, &req, &req, 1), "PS010"));
+    }
+    let annotated = json!({"model":"claude-sonnet-4-5","system":[{"type":"text","text":large_stable_system(),"cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":"hi"}]});
+    assert!(!has_code(
+        &eval_pair(&AnthropicProvider, &annotated, &annotated, 1),
+        "PS010"
+    ));
+    let mut t0 = build_normalized_turn(&AnthropicProvider, 0, "partial", ts(0), &req, None, true);
+    let t1 = build_normalized_turn(&AnthropicProvider, 1, "partial", ts(1), &req, None, true);
+    t0.partial_prefix = true;
+    let align = AnthropicProvider.block_alignment(&t1.model);
+    let pricing = PricingTable::builtin().lookup("anthropic", &t1.model);
+    let diff = PrefixDiffEngine::compare_turns(Some(&t0), &t1, &align, &pricing);
+    assert!(!has_code(
+        &RuleRegistry::default_registry().evaluate(&TurnDiffContext {
+            prev_turn: Some(&t0),
+            curr_turn: &t1,
+            diff: &diff,
+            alignment: &align
+        }),
+        "PS010"
+    ));
+}
