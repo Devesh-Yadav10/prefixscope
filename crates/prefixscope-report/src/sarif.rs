@@ -185,6 +185,11 @@ fn rule_catalog_metadata(code: &str) -> (&'static str, &'static str, &'static st
             "Conversation history was destructively truncated, evicted, or overwritten at the head",
             "error",
         ),
+        "PS012" => (
+            "UnsortedListInSystem",
+            "Identical system prompt lines are serialized in a different order",
+            "error",
+        ),
         _ => (
             "PrefixCacheRule",
             "Prompt KV-cache stability rule violation",
