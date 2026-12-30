@@ -218,7 +218,12 @@ fn sarif_renderer_outputs_valid_sarif_2_1_0_schema_with_locations_and_rules() {
         run["tool"]["driver"]["rules"][0]["helpUri"],
         "https://github.com/FaqihMSY/prefixscope#ps001"
     );
-    assert_eq!(run["tool"]["driver"]["rules"].as_array().unwrap().len(), 8);
+    assert_eq!(
+        run["tool"]["driver"]["rules"].as_array().unwrap().len(),
+        prefixscope_rules::RuleRegistry::default_registry()
+            .codes()
+            .len()
+    );
 
     let results = run["results"].as_array().unwrap();
     assert_eq!(results.len(), 2);
@@ -459,4 +464,65 @@ fn regression_l2_sarif_uses_turn_source_file_and_source_line() {
         "logs/session%20part%202.jsonl"
     );
     assert_eq!(loc["region"]["startLine"], 42);
+}
+
+#[test]
+fn markdown_renderer_shows_finding_codes_on_intact_prefix_and_cold_start_turns() {
+    let mut report = sample_busted_report();
+
+    // T0: cold start with a finding (e.g. PS007 misaligned breakpoint on turn 0).
+    report.turns[0].findings.push(RuleFinding {
+        rule_code: "PS007".to_string(),
+        rule_name: "cache-breakpoint-misaligned".to_string(),
+        severity: Severity::Warning,
+        json_path: "$.system[0].cache_control".to_string(),
+        explanation: "Breakpoint below minimum threshold.".to_string(),
+        remediation: "Move breakpoint downstream.".to_string(),
+        estimated_wasted_tokens: 512,
+    });
+
+    // T1: intact prefix (no divergence, no TTL expiry) yet has a rule finding (e.g. model switch).
+    report.turns[1].divergence = None;
+    report.turns[1].ttl_expired = false;
+    report.turns[1].findings = vec![RuleFinding {
+        rule_code: "PS011".to_string(),
+        rule_name: "model-switch-mid-session".to_string(),
+        severity: Severity::Error,
+        json_path: "$.model".to_string(),
+        explanation: "Model changed mid-session.".to_string(),
+        remediation: "Keep model constant across turns.".to_string(),
+        estimated_wasted_tokens: 3000,
+    }];
+
+    // T2: truly clean intact turn with zero findings.
+    report.turns[2].divergence = None;
+    report.turns[2].ttl_expired = false;
+    report.turns[2].findings.clear();
+
+    let md = render_markdown(&report, &RenderOptions::default());
+    let t0_row = md
+        .lines()
+        .find(|line| line.starts_with("| T0 |"))
+        .expect("T0 row");
+    let t1_row = md
+        .lines()
+        .find(|line| line.starts_with("| T1 |"))
+        .expect("T1 row");
+    let t2_row = md
+        .lines()
+        .find(|line| line.starts_with("| T2 |"))
+        .expect("T2 row");
+
+    assert!(
+        t0_row.ends_with("| `PS007` (cold start) |"),
+        "expected T0 finding status, got: {t0_row}"
+    );
+    assert!(
+        t1_row.ends_with("| `PS011` (prefix intact) |"),
+        "expected T1 intact-prefix finding status, got: {t1_row}"
+    );
+    assert!(
+        t2_row.ends_with("| Intact |"),
+        "expected clean T2 to remain Intact, got: {t2_row}"
+    );
 }
