@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
 
@@ -83,7 +83,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15]
+        os: [ubuntu-latest]
     steps:
       - uses: actions/checkout@v7
 
@@ -100,11 +100,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.12"]
-        exclude:
-          - os: macos-15
-            python-version: "3.10"
     steps:
       - uses: actions/checkout@v7
 
@@ -178,3 +175,84 @@ jobs:
 
           PREFIXSCOPE_FORCE_CLI=1 PREFIXSCOPE_BIN="$BIN" "$VENV_PY" -c "import prefixscope; mode = prefixscope.backend_mode(); print('backend:', mode); assert mode == 'cli-fallback'"
           PREFIXSCOPE_FORCE_CLI=1 PREFIXSCOPE_BIN="$BIN" "$VENV_PY" -m pytest bindings/python/tests -v
+
+  macos-ci:
+    name: macOS Rust + ring-tls + Python PyO3 (macos-15, py3.12)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            bindings/python -> bindings/python/target
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
+
+      - name: Verify prefixscope-proxy with --no-default-features --features ring-tls
+        run: cargo test -p prefixscope-proxy --no-default-features --features ring-tls
+
+      - name: Build release CLI and self-dogfood fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release -p prefixscope-cli
+          BIN="./target/release/prefixscope"
+
+          "$BIN" gate fixtures/healthy_anthropic.jsonl --min-hit-rate 0.90
+          "$BIN" gate fixtures/claude_code_sample.jsonl --min-hit-rate 0.80
+          "$BIN" gate fixtures/codex_sample.jsonl --min-hit-rate 0.80
+
+          set +e
+          "$BIN" gate fixtures/busted_mcp_session.jsonl --min-hit-rate 0.80 --fail-on PS001,PS002
+          BUSTED_RC=$?
+          set -e
+          if [ "$BUSTED_RC" -ne 1 ]; then
+            echo "Expected busted_mcp_session.jsonl gate exit code 1, got ${BUSTED_RC}"
+            exit 1
+          fi
+
+      - name: Check Python PyO3 crate formatting and Clippy
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --manifest-path bindings/python/Cargo.toml -- --check
+          cargo clippy --manifest-path bindings/python/Cargo.toml --features extension-module -- -D warnings
+
+      - name: Create virtualenv and install maturin + pytest
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip "maturin>=1.7,<2.0" "pytest>=7.4"
+
+      - name: Build native PyO3 wheel and install into virtualenv
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf bindings/python/dist
+          .venv/bin/maturin build --release -m bindings/python/Cargo.toml --interpreter .venv/bin/python --out bindings/python/dist
+          .venv/bin/python -m pip install --force-reinstall bindings/python/dist/*.whl
+
+      - name: Verify native PyO3 backend and CLI fallback backend with pytest
+        shell: bash
+        run: |
+          set -euo pipefail
+          .venv/bin/python -c "import prefixscope; mode = prefixscope.backend_mode(); print('backend:', mode); assert mode == 'native'"
+          .venv/bin/python -m pytest bindings/python/tests -v
+
+          PREFIXSCOPE_FORCE_CLI=1 PREFIXSCOPE_BIN="./target/release/prefixscope" .venv/bin/python -c "import prefixscope; mode = prefixscope.backend_mode(); print('backend:', mode); assert mode == 'cli-fallback'"
+          PREFIXSCOPE_FORCE_CLI=1 PREFIXSCOPE_BIN="./target/release/prefixscope" .venv/bin/python -m pytest bindings/python/tests -v
