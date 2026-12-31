@@ -1,12 +1,19 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use chrono::Utc;
-use prefixscope_core::{CacheUsage, NormalizedTurn, PrefixSegment, SegmentKind};
+use chrono::{Duration, TimeZone, Utc};
+use prefixscope_core::{
+    CacheUsage, NormalizedTurn, PrefixSegment, RuleFinding, SegmentKind, Severity,
+};
+use prefixscope_harnesses::loader::analyze_turns_with_rules;
 use prefixscope_harnesses::{
     AdapterRegistry, AuditOptions, ClaudeCodeAdapter, CodexAdapter, OpenCodeAdapter, RawRecordMeta,
-    RawTraceAdapter, RawTraceRecord, TraceAdapter, audit_paths, load_turns_from_file,
+    RawTraceAdapter, RawTraceRecord, TraceAdapter, analyze_turns, audit_paths,
+    load_turns_from_file,
 };
+use prefixscope_rules::{CacheRule, RuleRegistry, TurnDiffContext};
 use serde_json::json;
 
 fn fixture_path(name: &str) -> PathBuf {
@@ -707,4 +714,140 @@ fn regression_l2_and_l3_source_locations_and_kv_block_size_option() {
     );
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+struct IntactPrefixProbeRule {
+    invocations: Arc<AtomicUsize>,
+}
+
+impl CacheRule for IntactPrefixProbeRule {
+    fn code(&self) -> &'static str {
+        "PS999"
+    }
+
+    fn name(&self) -> &'static str {
+        "intact-prefix-probe"
+    }
+
+    fn severity(&self) -> Severity {
+        Severity::Warning
+    }
+
+    fn description(&self) -> &'static str {
+        "Test probe verifying rules evaluate unconditionally even when prefix is intact"
+    }
+
+    fn check(&self, ctx: &TurnDiffContext<'_>) -> Option<RuleFinding> {
+        self.invocations.fetch_add(1, Ordering::SeqCst);
+        let prev = ctx.prev_turn?;
+        if ctx.diff.divergence.is_none()
+            && !ctx.diff.ttl_expired
+            && ctx.curr_turn.cache_breakpoints.is_empty()
+            && prev.model != ctx.curr_turn.model
+        {
+            return Some(RuleFinding {
+                rule_code: self.code().to_string(),
+                rule_name: self.name().to_string(),
+                severity: self.severity(),
+                json_path: "$.model".to_string(),
+                explanation: format!(
+                    "Model switched from `{}` to `{}` with intact prefix",
+                    prev.model, ctx.curr_turn.model
+                ),
+                remediation: "Keep the model constant across turns.".to_string(),
+                estimated_wasted_tokens: ctx.diff.prev_total_tokens,
+            });
+        }
+        None
+    }
+}
+
+#[test]
+fn regression_offline_loader_evaluates_rules_unconditionally_on_intact_prefix_turns() {
+    let t0_ts = Utc.timestamp_opt(1_767_200_000, 0).single().unwrap();
+    let sys_text = "Stable system prompt instructions for caching. ".repeat(150);
+    let sys_seg = PrefixSegment::from_value(SegmentKind::System, "$.system", json!(sys_text));
+    let msg0 = PrefixSegment::from_value(
+        SegmentKind::Messages,
+        "$.messages",
+        json!([{"role": "user", "content": "Hello"}]),
+    );
+    let msg1 = PrefixSegment::from_value(
+        SegmentKind::Messages,
+        "$.messages",
+        json!([
+            {"role": "user", "content": "Hello"},
+            {"role": "assistant", "content": "Hi there!"},
+            {"role": "user", "content": "Next question"}
+        ]),
+    );
+
+    let turn0 = NormalizedTurn {
+        turn_index: 0,
+        session_id: "intact-probe-sess".to_string(),
+        provider: "openai".to_string(),
+        model: "gpt-4o".to_string(),
+        timestamp: t0_ts,
+        segments: vec![sys_seg.clone(), msg0],
+        cache_breakpoints: Vec::new(),
+        ttl_seconds: Some(300),
+        usage: None,
+        raw_request: None,
+        partial_prefix: false,
+        source_file: None,
+        source_line: None,
+    };
+    let turn1 = NormalizedTurn {
+        turn_index: 1,
+        session_id: "intact-probe-sess".to_string(),
+        provider: "openai".to_string(),
+        model: "gpt-4o-mini".to_string(),
+        timestamp: t0_ts + Duration::seconds(10),
+        segments: vec![sys_seg, msg1],
+        cache_breakpoints: Vec::new(),
+        ttl_seconds: Some(300),
+        usage: None,
+        raw_request: None,
+        partial_prefix: false,
+        source_file: None,
+        source_line: None,
+    };
+
+    // 1. Custom intact-prefix rule must be evaluated on EVERY turn (both turn 0 and intact turn 1)
+    //    even though divergence is None, ttl_expired is false, and cache_breakpoints is empty.
+    let invocations = Arc::new(AtomicUsize::new(0));
+    let mut custom_rules = RuleRegistry::default_registry();
+    custom_rules.register(Box::new(IntactPrefixProbeRule {
+        invocations: Arc::clone(&invocations),
+    }));
+    let custom_sessions = analyze_turns_with_rules(
+        vec![turn0.clone(), turn1.clone()],
+        &AuditOptions::default(),
+        &custom_rules,
+    );
+    assert_eq!(
+        invocations.load(Ordering::SeqCst),
+        2,
+        "RuleRegistry must run on both cold-start turn 0 and intact-prefix turn 1"
+    );
+    assert_eq!(custom_sessions.len(), 1);
+    assert!(custom_sessions[0].turns[1].divergence.is_none());
+    assert!(!custom_sessions[0].turns[1].ttl_expired);
+    assert!(
+        custom_sessions[0].turns[1]
+            .findings
+            .iter()
+            .any(|f| f.rule_code == "PS999"),
+        "intact-prefix rule must fire in offline loader; got {:?}",
+        custom_sessions[0].turns[1].findings
+    );
+
+    // 2. Default built-in rules (PS001..PS008) must emit 0 false positives on intact turns.
+    let default_sessions = analyze_turns(vec![turn0, turn1], None);
+    assert_eq!(default_sessions.len(), 1);
+    assert!(
+        default_sessions[0].findings_by_code.is_empty(),
+        "default built-in rules must not emit false positives on intact turns: {:?}",
+        default_sessions[0].findings_by_code
+    );
 }
