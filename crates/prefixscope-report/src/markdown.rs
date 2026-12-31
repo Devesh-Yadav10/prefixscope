@@ -144,10 +144,14 @@ pub fn render_markdown(report: &SessionReport, options: &RenderOptions) -> Strin
     let _ = writeln!(out, "| ---: | ---: | ---: | ---: | ---: | ---: | --- |");
     for turn in &report.turns {
         let hit = turn.actual_hit_rate.unwrap_or(turn.expected_hit_rate) * 100.0;
+        let codes: Vec<&str> = turn.findings.iter().map(|f| f.rule_code.as_str()).collect();
         let status = if turn.turn_index == 0 {
-            "Cold start".to_string()
+            if codes.is_empty() {
+                "Cold start".to_string()
+            } else {
+                format!("`{}` (cold start)", escape_md_code(&codes.join(", ")))
+            }
         } else if let Some(div) = &turn.divergence {
-            let codes: Vec<&str> = turn.findings.iter().map(|f| f.rule_code.as_str()).collect();
             if codes.is_empty() {
                 format!("Divergence at `{}`", escape_md_code(&div.json_path))
             } else {
@@ -158,7 +162,13 @@ pub fn render_markdown(report: &SessionReport, options: &RenderOptions) -> Strin
                 )
             }
         } else if turn.ttl_expired {
-            "`PS006` TTL expired".to_string()
+            if codes.is_empty() {
+                "`PS006` TTL expired".to_string()
+            } else {
+                format!("`{}` TTL expired", escape_md_code(&codes.join(", ")))
+            }
+        } else if !codes.is_empty() {
+            format!("`{}` (prefix intact)", escape_md_code(&codes.join(", ")))
         } else {
             "Intact".to_string()
         };

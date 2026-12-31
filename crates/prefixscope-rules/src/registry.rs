@@ -6,7 +6,7 @@ use crate::{
     Ps008DestructiveCompaction, Ps011ModelSwitch, TurnDiffContext,
 };
 
-/// Registry that executes all configured `CacheRule`s  on a turn diff context.
+/// Registry that executes all configured `CacheRule`s on a turn diff context.
 pub struct RuleRegistry {
     rules: Vec<Box<dyn CacheRule>>,
 }

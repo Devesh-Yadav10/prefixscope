@@ -428,11 +428,21 @@ pub fn analyze_turns(
     )
 }
 
-/// Runs KV-cache prefix diffing and `PS001`..`PS008` rules with full [`AuditOptions`].
+/// Runs KV-cache prefix diffing and built-in rules with full [`AuditOptions`].
 #[must_use]
 pub fn analyze_turns_with_options(
     turns: Vec<NormalizedTurn>,
     options: &AuditOptions,
+) -> Vec<SessionReport> {
+    analyze_turns_with_rules(turns, options, cached_rules())
+}
+
+/// Runs KV-cache prefix diffing and a custom [`RuleRegistry`] with full [`AuditOptions`].
+#[must_use]
+pub fn analyze_turns_with_rules(
+    turns: Vec<NormalizedTurn>,
+    options: &AuditOptions,
+    rules: &RuleRegistry,
 ) -> Vec<SessionReport> {
     if turns.is_empty() {
         return Vec::new();
@@ -468,6 +478,7 @@ pub fn analyze_turns_with_options(
         groups,
         normalized_override.as_deref(),
         options.kv_block_size,
+        rules,
     )
 }
 
@@ -475,6 +486,7 @@ fn analyze_session_groups(
     groups: Vec<Vec<NormalizedTurn>>,
     normalized_override: Option<&str>,
     kv_block_size: Option<u64>,
+    rules: &RuleRegistry,
 ) -> Vec<SessionReport> {
     if groups.is_empty() {
         return Vec::new();
@@ -501,7 +513,6 @@ fn analyze_session_groups(
     let providers: &ProviderRegistry = custom_providers
         .as_ref()
         .unwrap_or_else(|| cached_providers());
-    let rules = cached_rules();
     let pricing_table = cached_pricing();
 
     let evaluate_session = |mut session_turns: Vec<NormalizedTurn>| -> SessionReport {
@@ -539,18 +550,13 @@ fn analyze_session_groups(
             };
             let curr = &session_turns[i];
             let mut report = PrefixDiffEngine::compare_turns(prev, curr, &alignment, &pricing);
-            let needs_rules = report.divergence.is_some()
-                || report.ttl_expired
-                || !curr.cache_breakpoints.is_empty();
-            if needs_rules {
-                let ctx = TurnDiffContext {
-                    prev_turn: prev,
-                    curr_turn: curr,
-                    diff: &report,
-                    alignment: &alignment,
-                };
-                report.findings = rules.evaluate(&ctx);
-            }
+            let ctx = TurnDiffContext {
+                prev_turn: prev,
+                curr_turn: curr,
+                diff: &report,
+                alignment: &alignment,
+            };
+            report.findings = rules.evaluate(&ctx);
             report
         };
 
@@ -633,6 +639,7 @@ pub fn audit_paths(paths: &[PathBuf], options: &AuditOptions) -> io::Result<Audi
         all_groups,
         normalized_override.as_deref(),
         options.kv_block_size,
+        cached_rules(),
     );
 
     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
